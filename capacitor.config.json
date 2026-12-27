@@ -1,0 +1,8 @@
+{
+  "appId": "com.nuqta.snowsurvivor",
+  "appName": "Snow Survivor",
+  "webDir": "dist",
+  "backgroundColor": "#0b3a73",
+  "server": { "androidScheme": "https" },
+  "android": { "allowMixedContent": false }
+}
