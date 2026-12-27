@@ -1,0 +1,80 @@
+name: Build, Deploy & APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: snow-survivor
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Set update URL (GitHub Pages)
+        run: |
+          sed -i "s#__UPDATE_URL__#https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/#" src/config.ts
+      - run: npx vite build --base=./
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+      - name: Set update URL (GitHub Pages)
+        run: |
+          sed -i "s#__UPDATE_URL__#https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/#" src/config.ts
+      - run: npx vite build --base=./
+      - name: Capacitor Android
+        run: |
+          npm i --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npx cap add android
+          bash scripts/patch-android.sh
+          npx cap sync android
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk SnowSurvivor.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SnowSurvivor-apk
+          path: SnowSurvivor.apk
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Snow Survivor build ${{ github.run_number }}
+          files: SnowSurvivor.apk
