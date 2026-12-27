@@ -33,8 +33,8 @@ export default function App() {
 
   useEffect(() => writeSave(save), [save]);
   useEffect(() => {
-    audio.setVolumes(save.settings.master, save.settings.sfx, save.settings.music);
-  }, [save.settings.master, save.settings.sfx, save.settings.music]);
+    audio.setVolumes(save.settings.master, save.settings.sfx);
+  }, [save.settings.master, save.settings.sfx]);
 
   useEffect(() => {
     void initUpdater();
@@ -50,18 +50,13 @@ export default function App() {
       if (started.current) return;
       started.current = true;
       audio.init();
-      audio.setVolumes(save.settings.master, save.settings.sfx, save.settings.music);
-      audio.startMusic('menu');
+      audio.setVolumes(save.settings.master, save.settings.sfx);
       enterImmersive();
     };
     window.addEventListener('pointerdown', first);
     return () => window.removeEventListener('pointerdown', first);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    if (started.current && screen !== 'game') audio.startMusic('menu');
-  }, [screen]);
 
   const patch = useCallback((p: Partial<Save>) => setSave((s) => ({ ...s, ...p })), []);
   const patchSettings = (p: Partial<Settings>) => setSave((s) => ({ ...s, settings: { ...s.settings, ...p } }));

@@ -61,9 +61,8 @@ export default function GameScreen({ save, map, onExit, onFinish, onAgain }: Pro
     window.addEventListener('resize', resize);
 
     audio.init();
-    audio.setVolumes(st.master, st.sfx, st.music);
+    audio.setVolumes(st.master, st.sfx);
     audio.engineStart();
-    audio.startMusic('game');
 
     // ===== المدخلات =====
     const inp = { jx: 0, jy: 0, m: 0, pid: -1, bx: 0, by: 0 };
@@ -268,7 +267,6 @@ export default function GameScreen({ save, map, onExit, onFinish, onAgain }: Pro
       clearTimeout(hintT);
       timers.forEach(clearTimeout);
       audio.engineStop();
-      audio.startMusic('menu');
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

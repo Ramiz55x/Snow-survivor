@@ -4,6 +4,17 @@ export const MAXV = 3.7; // أقصى سرعة (بلاط/ثانية)
 export const BALL_MIN = 0.1;
 export const FREEZE_TIME = 2.0;
 export const CRACK_TIME = 1.7;
+export const BODY_R = 0.5; // نصف قطر جسم اللاعب (لا يمكن اختراقه)
+export const CLASH_PUSH = 5; // قوة الارتداد عند تصادم كرتين من الأمام
+export const STUN_TIME = 0.3; // مدة فقدان التحكم أثناء الارتداد
+
+// نصف قطر كرة الثلج (مطابق تقريباً لحجمها المرسوم)
+const ballR = (size: number) => 0.15 + size * 0.4;
+// موقع الكرة المحمولة أمام المجراف
+const heldBall = (p: Player) => {
+  const f = 0.62 + (3 + p.size * 9) / 21;
+  return { x: p.x + Math.cos(p.heading) * f, y: p.y + Math.sin(p.heading) * f };
+};
 
 export interface Tile {
   i: number;
@@ -56,6 +67,7 @@ export interface Player {
   size: number;
   charging: boolean;
   frozen: number;
+  stun: number;
   alive: boolean;
   falling: boolean;
   gone: boolean;
@@ -232,7 +244,7 @@ export class World {
     });
     const total = (opts.aiCount ?? 14) + 1;
     const spots: { x: number; y: number }[] = [];
-    let minD = 4.2;
+    let minD = 6;
     let guard = 0;
     while (spots.length < total && guard++ < 4000) {
       const t = cand[Math.floor(rng() * cand.length)];
@@ -264,7 +276,7 @@ export class World {
     return {
       id, name, skin, human, x, y, vx: 0, vy: 0,
       heading: Math.atan2(this.anchor.y - y, this.anchor.x - x),
-      size: 0, charging: false, frozen: 0, alive: true, falling: false, gone: false, fz: 0, fv: 0, spin: 0,
+      size: 0, charging: false, frozen: 0, stun: 0, alive: true, falling: false, gone: false, fz: 0, fv: 0, spin: 0,
       kills: 0, rank: 0, lastHitBy: null, lastHitT: -99, inX: 0, inY: 0, inM: 0, hitFlash: 0, recoil: 0,
       speed: 0, roll: 0, unsup: 0, phase: rng() * 6.28,
       ai: human ? null : {
@@ -319,6 +331,7 @@ export class World {
     this.time += dt;
     this.updateTiles(dt);
     for (const p of this.players) this.updatePlayer(p, dt, inp);
+    this.collideBalls(dt);
     this.updateBalls(dt);
     this.collide();
     if (!this.over) {
@@ -389,11 +402,13 @@ export class World {
       p.frozen -= dt;
       if (p.frozen <= 0) this.emit({ k: 'freezeEnd', x: p.x, y: p.y, p });
     }
+    const stunned = p.stun > 0;
+    if (stunned) p.stun -= dt;
     const mag = frozen || this.over ? 0 : p.inM;
     const sm = p.ai ? p.ai.speedMul : 1;
     const tx = p.inX * mag * MAXV * sm, ty = p.inY * mag * MAXV * sm;
-    if (frozen) {
-      const f = Math.exp(-1.7 * dt);
+    if (frozen || stunned) {
+      const f = Math.exp((frozen ? -1.7 : -3) * dt);
       p.vx *= f; p.vy *= f;
     } else {
       const k = Math.min(1, (mag > 0.05 ? 5.2 : 2.4) * dt);
@@ -413,7 +428,7 @@ export class World {
     }
 
     // تجميع الثلج / الإطلاق
-    const charging = mag > 0.2 && !frozen;
+    const charging = mag > 0.2 && !frozen && !stunned;
     if (charging) {
       p.size = Math.min(1, p.size + (0.12 + 0.32 * (p.speed / MAXV)) * dt);
     } else if (p.charging && !frozen) {
@@ -520,38 +535,115 @@ export class World {
   }
 
   private hit(p: Player, b: Ball) {
-    const pow = 4.2 + 7.5 * b.size;
-    p.vx = b.dx * pow;
-    p.vy = b.dy * pow;
+    b.alive = false;
+    this.freezeHit(p, b.owner, b.size, b.dx, b.dy, b.x, b.y);
+  }
+
+  // تجميد ودفع حسب حجم الكرة (للكرة المقذوفة وللضربة من الخلف)
+  private freezeHit(p: Player, by: Player, size: number, dx: number, dy: number, x: number, y: number) {
+    const pow = 4.2 + 7.5 * size;
+    p.vx = dx * pow;
+    p.vy = dy * pow;
     p.frozen = FREEZE_TIME;
+    p.stun = 0;
     if (p.size > 0.04 || p.charging) {
       this.emit({ k: 'burst', x: p.x + Math.cos(p.heading) * 0.8, y: p.y + Math.sin(p.heading) * 0.8, s: Math.max(0.3, p.size), p });
     }
     p.size = 0;
     p.charging = false;
-    p.lastHitBy = b.owner;
+    p.lastHitBy = by;
     p.lastHitT = this.time;
     p.hitFlash = 0.35;
-    b.alive = false;
-    this.emit({ k: 'hit', x: b.x, y: b.y, s: b.size, dx: b.dx, dy: b.dy, p, q: b.owner });
+    this.emit({ k: 'hit', x, y, s: size, dx, dy, p, q: by });
     if (p.ai) p.ai.release = 0;
+  }
+
+  // تصادم كرتين ثلج أثناء الانطلاق (فحص المسار كاملاً حتى لا تعبر إحداهما الأخرى)
+  private collideBalls(dt: number) {
+    const bs = this.balls;
+    for (let a = 0; a < bs.length; a++) {
+      const b = bs[a];
+      if (!b.alive || b.falling) continue;
+      for (let c = a + 1; c < bs.length; c++) {
+        const o = bs[c];
+        if (!o.alive || o.falling || o.owner === b.owner) continue;
+        const rx = o.x - b.x, ry = o.y - b.y;
+        const mx = (o.dx * o.speed - b.dx * b.speed) * dt, my = (o.dy * o.speed - b.dy * b.speed) * dt;
+        const len = mx * mx + my * my;
+        const t = len > 0 ? Math.max(0, Math.min(1, -(rx * mx + ry * my) / len)) : 0;
+        if (Math.hypot(rx + mx * t, ry + my * t) >= ballR(b.size) + ballR(o.size)) continue;
+        b.alive = false;
+        o.alive = false;
+        this.emit({ k: 'burst', x: (b.x + o.x) / 2, y: (b.y + o.y) / 2, s: (b.size + o.size) / 2 });
+        break;
+      }
+    }
+  }
+
+  // ضربات التلامس: من الأمام بكرتين، أو من الخلف بكرة
+  private contact(p: Player, q: Player, nx: number, ny: number, d: number) {
+    // الاتجاه (nx, ny) من p إلى q
+    const fp = Math.cos(p.heading) * nx + Math.sin(p.heading) * ny;
+    const fq = -(Math.cos(q.heading) * nx + Math.sin(q.heading) * ny);
+    const pArmed = p.size >= BALL_MIN && p.frozen <= 0 && fp > 0.5;
+    const qArmed = q.size >= BALL_MIN && q.frozen <= 0 && fq > 0.5;
+    if (!pArmed && !qArmed) return;
+    const touching = d < BODY_R * 2 + 0.05;
+    const reaches = (a: Player, b: Player) => {
+      const h = heldBall(a);
+      return Math.hypot(h.x - b.x, h.y - b.y) < ballR(a.size) + BODY_R;
+    };
+
+    if (pArmed && qArmed) {
+      const a = heldBall(p), b = heldBall(q);
+      if (!touching && Math.hypot(a.x - b.x, a.y - b.y) >= ballR(p.size) + ballR(q.size)) return;
+      this.emit({ k: 'burst', x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, s: (p.size + q.size) / 2, p: q.human ? q : p });
+      for (const [pl, s] of [[p, -1], [q, 1]] as const) {
+        pl.size = 0;
+        pl.charging = false;
+        pl.vx = nx * s * CLASH_PUSH;
+        pl.vy = ny * s * CLASH_PUSH;
+        pl.stun = STUN_TIME;
+        if (pl.ai) pl.ai.release = 0;
+      }
+      return;
+    }
+
+    const att = pArmed ? p : q, vic = pArmed ? q : p;
+    const s = pArmed ? 1 : -1;
+    const dx = nx * s, dy = ny * s; // من المهاجم إلى الضحية
+    const behind = Math.cos(vic.heading) * dx + Math.sin(vic.heading) * dy > 0.35;
+    if (!behind || (!touching && !reaches(att, vic))) return;
+    const size = att.size;
+    att.size = 0;
+    att.charging = false;
+    att.recoil = 1;
+    att.vx *= 0.3;
+    att.vy *= 0.3;
+    if (att.ai) { att.ai.release = 0; att.ai.collectT = 0; att.ai.cool = 5 + this.rng() * 6; }
+    this.freezeHit(vic, att, size, dx, dy, vic.x - dx * BODY_R, vic.y - dy * BODY_R);
   }
 
   private collide() {
     const ps = this.players;
-    for (let a = 0; a < ps.length; a++) {
-      const p = ps[a];
-      if (!p.alive) continue;
-      for (let c = a + 1; c < ps.length; c++) {
-        const q = ps[c];
-        if (!q.alive) continue;
-        const dx = q.x - p.x, dy = q.y - p.y;
-        const d = Math.hypot(dx, dy);
-        const min = 0.8;
-        if (d < min && d > 0.0001) {
-          const nx = dx / d, ny = dy / d;
+    const min = BODY_R * 2;
+    // عدة تمريرات حتى لا يبقى أي تداخل عند تزاحم أكثر من لاعبين
+    for (let pass = 0; pass < 4; pass++) {
+      for (let a = 0; a < ps.length; a++) {
+        const p = ps[a];
+        if (!p.alive) continue;
+        for (let c = a + 1; c < ps.length; c++) {
+          const q = ps[c];
+          if (!q.alive) continue;
+          const dx = q.x - p.x, dy = q.y - p.y;
+          let d = Math.hypot(dx, dy);
+          if (d > 3.2) continue;
+          let nx = 1, ny = 0;
+          if (d > 0.0001) { nx = dx / d; ny = dy / d; } else d = 0;
+          if (pass === 0) this.contact(p, q, nx, ny, d);
+          if (d >= min) continue;
           const mp = p.frozen > 0 ? 3 : 1, mq = q.frozen > 0 ? 3 : 1;
-          const push = (min - d);
+          const push = min - d;
           p.x -= nx * push * (mq / (mp + mq)); p.y -= ny * push * (mq / (mp + mq));
           q.x += nx * push * (mp / (mp + mq)); q.y += ny * push * (mp / (mp + mq));
           const rv = (q.vx - p.vx) * nx + (q.vy - p.vy) * ny;
@@ -607,7 +699,7 @@ export class World {
       if (q === p || !q.alive) continue;
       const d = Math.hypot(q.x - p.x, q.y - p.y);
       const sc = d - (q.frozen > 0 ? 1.5 : 0) - (q.human ? 1.0 : 0);
-      if (sc < best && d < 15) { best = sc; tgt = q; }
+      if (sc < best && d < 24) { best = sc; tgt = q; }
     }
     if (this.time < ai.hostileAt) tgt = null;
     ai.wanderT -= 0.12;

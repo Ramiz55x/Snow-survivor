@@ -69,7 +69,6 @@ export default function SettingsScreen({ save, onBack, onChange }: { save: Save;
         <Section title="🔊 الصوت">
           <Slider label="مستوى الصوت العام" value={s.master} onChange={(v) => onChange({ master: v })} />
           <Slider label="المؤثرات الصوتية" value={s.sfx} onChange={(v) => onChange({ sfx: v })} />
-          <Slider label="الموسيقى" value={s.music} onChange={(v) => onChange({ music: v })} />
           <Toggle label="الاهتزاز" value={s.vibration} onChange={(v) => onChange({ vibration: v })} />
         </Section>
 

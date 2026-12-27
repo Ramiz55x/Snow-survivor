@@ -2,7 +2,6 @@
 export interface Settings {
   master: number;
   sfx: number;
-  music: number;
   vibration: boolean;
   joyType: 'floating' | 'fixed';
   joySize: number; // 0.7 - 1.4
@@ -35,7 +34,6 @@ export const defaultSave = (): Save => ({
   settings: {
     master: 0.8,
     sfx: 0.9,
-    music: 0.5,
     vibration: true,
     joyType: 'floating',
     joySize: 1,

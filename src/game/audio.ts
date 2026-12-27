@@ -5,13 +5,8 @@ class AudioEngine {
   ctx: AudioContext | null = null;
   master!: GainNode;
   sfxG!: GainNode;
-  musicG!: GainNode;
   noiseBuf!: AudioBuffer;
-  vol = { master: 0.8, sfx: 0.9, music: 0.5 };
-  musicTimer: number | null = null;
-  musicMode: 'menu' | 'game' | null = null;
-  step = 0;
-  nextT = 0;
+  vol = { master: 0.8, sfx: 0.9 };
   eng: { o1: OscillatorNode; o2: OscillatorNode; g: GainNode; n: AudioBufferSourceNode; ng: GainNode; f: BiquadFilterNode } | null = null;
 
   init() {
@@ -21,9 +16,7 @@ class AudioEngine {
       this.ctx = new AC();
       this.master = this.ctx.createGain();
       this.sfxG = this.ctx.createGain();
-      this.musicG = this.ctx.createGain();
       this.sfxG.connect(this.master);
-      this.musicG.connect(this.master);
       const comp = this.ctx.createDynamicsCompressor();
       this.master.connect(comp);
       comp.connect(this.ctx.destination);
@@ -36,8 +29,8 @@ class AudioEngine {
     if (this.ctx.state === 'suspended') void this.ctx.resume();
   }
 
-  setVolumes(master: number, sfx: number, music: number) {
-    this.vol = { master, sfx, music };
+  setVolumes(master: number, sfx: number) {
+    this.vol = { master, sfx };
     this.applyVol();
   }
 
@@ -45,7 +38,6 @@ class AudioEngine {
     if (!this.ctx) return;
     this.master.gain.value = this.vol.master;
     this.sfxG.gain.value = this.vol.sfx;
-    this.musicG.gain.value = this.vol.music * 0.6;
   }
 
   tone(freq: number, dur: number, type: OscType = 'sine', vol = 0.3, slide = 0, delay = 0, dest?: AudioNode) {
@@ -156,67 +148,6 @@ class AudioEngine {
     const e = this.eng;
     this.eng = null;
     try { e.o1.stop(); e.o2.stop(); e.n.stop(); } catch { /* */ }
-  }
-
-  // ===== الموسيقى =====
-  startMusic(mode: 'menu' | 'game') {
-    if (!this.ctx) return;
-    if (this.musicMode === mode && this.musicTimer) return;
-    this.stopMusic();
-    this.musicMode = mode;
-    this.step = 0;
-    this.nextT = this.ctx.currentTime + 0.1;
-    this.musicTimer = window.setInterval(() => this.schedule(), 120);
-  }
-
-  stopMusic() {
-    if (this.musicTimer) clearInterval(this.musicTimer);
-    this.musicTimer = null;
-    this.musicMode = null;
-  }
-
-  private schedule() {
-    if (!this.ctx || !this.musicMode) return;
-    const game = this.musicMode === 'game';
-    const stepDur = game ? 0.17 : 0.26;
-    const scale = game ? [0, 3, 5, 7, 10, 12, 15] : [0, 2, 4, 7, 9, 12, 14];
-    const root = game ? 196 : 261.63;
-    const mel = [0, 2, 4, 2, 5, 4, 2, 1, 0, 2, 4, 6, 5, 4, 2, 3];
-    const bass = [0, 0, 3, 3, 5, 5, 4, 4];
-    while (this.nextT < this.ctx.currentTime + 0.4) {
-      const s = this.step;
-      const delay = this.nextT - this.ctx.currentTime;
-      const f = (n: number, oct = 1) => root * Math.pow(2, scale[((n % 7) + 7) % 7] / 12) * oct * (n >= 7 ? 2 : 1);
-      // لحن (أجراس)
-      const m = mel[s % 16];
-      if (s % 2 === 0 || !game) this.tone(f(m, 2), stepDur * 3, 'triangle', 0.11, 0, delay, this.musicG);
-      if (!game && s % 4 === 0) this.tone(f(m, 4), stepDur * 2, 'sine', 0.05, 0, delay + 0.02, this.musicG);
-      // باص
-      if (s % 2 === 0) this.tone(f(bass[(s >> 1) % 8], 0.5), stepDur * 2, game ? 'sawtooth' : 'sine', game ? 0.09 : 0.14, 0, delay, this.musicG);
-      // إيقاع
-      if (game) {
-        if (s % 4 === 0) this.tone(110, 0.12, 'sine', 0.3, -70, delay, this.musicG);
-        if (s % 4 === 2) this.noiseAt(0.05, 0.06, delay);
-        if (s % 2 === 1) this.noiseAt(0.02, 0.03, delay);
-      }
-      this.step++;
-      this.nextT += stepDur;
-    }
-  }
-
-  private noiseAt(dur: number, vol: number, delay: number) {
-    if (!this.ctx) return;
-    const t = this.ctx.currentTime + delay;
-    const s = this.ctx.createBufferSource();
-    s.buffer = this.noiseBuf;
-    const f = this.ctx.createBiquadFilter();
-    f.type = 'highpass'; f.frequency.value = 6000;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(vol, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    s.connect(f); f.connect(g); g.connect(this.musicG);
-    s.start(t, Math.random());
-    s.stop(t + dur + 0.02);
   }
 }
 

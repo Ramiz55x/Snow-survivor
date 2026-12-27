@@ -131,7 +131,10 @@ export interface MapDef {
   obstacles: number;
 }
 
-export const MAPS: MapDef[] = [
+// تكبير كل الخرائط: الطول والعرض × MAP_SCALE، والعقبات تزيد مع المساحة
+export const MAP_SCALE = 1.5;
+
+const BASE_MAPS: MapDef[] = [
   { id: 'm0', name: 'البحيرة المتجمدة', desc: 'جزيرة دائرية كلاسيكية', shape: 'circle', size: 24,
     theme: { top1: '#f2fbff', top2: '#dcf1ff', side: '#8fc4e8', water: '#2a7fc0', deep: '#0b3a73', sky: '#8fd3ff', accent: '#bfe8ff' },
     deco: ['pine', 'rock'], obstacles: 10 },
@@ -193,6 +196,12 @@ export const MAPS: MapDef[] = [
     theme: { top1: '#d8c8ff', top2: '#bda8f5', side: '#7a5bd0', water: '#35208a', deep: '#0c0536', sky: '#1a0b4d', accent: '#a78bfa', night: true, checker: true, aurora: ['#ff5ecb', '#5ee0ff'] },
     deco: ['crystal', 'lamp'], obstacles: 8 },
 ];
+
+export const MAPS: MapDef[] = BASE_MAPS.map((m) => ({
+  ...m,
+  size: Math.round(m.size * MAP_SCALE),
+  obstacles: Math.round(m.obstacles * 2),
+}));
 
 // ===== أشكال الخرائط (u,v في [-1,1]) =====
 export function shapeSolid(shape: ShapeName, u: number, v: number): boolean {
