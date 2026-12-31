@@ -94,6 +94,23 @@ function extractAssets(html) {
   return out;
 }
 
+// بصمة كود اللعبة وتنسيقها فقط (تتجاهل ما يحقنه Capacitor في الصفحة)
+function codeSig(html) {
+  const js = html.match(/<script type="module"[\s\S]*?<\/script>/);
+  const css = html.match(/<style[\s\S]*?<\/style>/);
+  return (js ? js[0] : '') + (css ? css[0] : '');
+}
+
+// أول تشغيل: هل النسخة المنزّلة تختلف عن النسخة المرفقة مع التطبيق؟
+async function differsFromBundled(html) {
+  try {
+    const r = await fetch(SCOPE + 'index.html', { cache: 'no-store' });
+    return r.ok && codeSig(await r.text()) !== codeSig(html);
+  } catch (_) {
+    return false;
+  }
+}
+
 let running = null;
 function update(base) {
   if (running) return running;
@@ -161,9 +178,10 @@ async function doUpdate(baseIn) {
     done++;
     await broadcast({ type: 'STATUS', state: 'downloading', done, total });
   }
+  const changed = cur ? true : base !== SCOPE && (await differsFromBundled(html));
   await cache.put(SCOPE + 'index.html', new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } }));
   const meta = await caches.open(META);
   await meta.put(SCOPE + '__current', new Response(name));
   for (const k of await caches.keys()) if (k.startsWith(PREFIX) && k !== name) await caches.delete(k);
-  await broadcast({ type: 'STATUS', state: cur ? 'ready' : 'uptodate', version: ver });
+  await broadcast({ type: 'STATUS', state: changed ? 'ready' : 'uptodate', version: ver });
 }

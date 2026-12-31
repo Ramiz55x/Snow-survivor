@@ -12,6 +12,8 @@ let status: UpdateStatus = { state: 'idle' };
 const listeners = new Set<(s: UpdateStatus) => void>();
 let reg: ServiceWorkerRegistration | null = null;
 let started = false;
+// يوجد تحديث منزّل ولم يُطبّق بعد
+let pending = false;
 
 function set(s: UpdateStatus) {
   status = { ...status, ...s };
@@ -55,8 +57,10 @@ export async function initUpdater() {
     navigator.serviceWorker.addEventListener('message', (e) => {
       const d = e.data;
       if (d && d.type === 'STATUS') {
-        // لا نُظهر "ready" إذا كان نفس الإصدار الحالي
-        set({ state: d.state, done: d.done, total: d.total, version: d.version ?? status.version });
+        if (d.state === 'ready') pending = true;
+        // الفحص الدوري لا يجب أن يخفي تحديثاً جاهزاً لم يُطبّق بعد
+        const state = pending && d.state !== 'downloading' ? 'ready' : d.state;
+        set({ state, done: d.done, total: d.total, version: d.version ?? status.version });
       }
     });
     reg = await navigator.serviceWorker.register(import.meta.env.BASE_URL + 'sw.js');
